@@ -1,0 +1,76 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>basalt</Name>
+  <Repository>ghcr.io/tevenfeng/basalt:latest</Repository>
+  <Registry>https://github.com/tevenfeng/basalt/pkgs/container/basalt</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/jesdga95/basalt/issues</Support>
+  <Project>https://github.com/jesdga95/basalt</Project>
+  <Overview>Basalt is a local inference engine for NVIDIA Blackwell (sm_120) GPUs. This container runs the engine and its OpenAI and Anthropic compatible server.
+
+Put basalt_config.json in the appdata folder and the .basalt model packs in the models folder. The config names each pack by its container path, for example /models/Qwen3.8-FN-NVFP4-DQ6_K.basalt, and server.port must stay 8080 to match the published port.
+
+A minimal basalt_config.json:
+{
+  "version": 2,
+  "models": [{ "model": "/models/Qwen3.8-FN-NVFP4-DQ6_K.basalt", "gpu": "0" }],
+  "server": { "port": 8080 }
+}
+
+The host needs an NVIDIA driver from the R580 branch or newer and the Unraid NVIDIA driver plugin. NVIDIA_VISIBLE_DEVICES=all uses every card; set it to one GPU UUID from "nvidia-smi -L" to pin Basalt to that card. Video input is off in this image because FFmpeg is not installed.</Overview>
+  <Category>AI: Machine Learning:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/tevenfeng/basalt/main/docker/unraid/basalt.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/jesdga95/basalt/main/serve/web/apple-touch-icon.png</Icon>
+  <ExtraParams>--runtime=nvidia</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Description>Basalt local inference engine: Blackwell GPU, OpenAI and Anthropic APIs, web UI.</Description>
+  <Networking>
+    <Mode>bridge</Mode>
+    <Publish>
+      <Port>
+        <HostPort>8080</HostPort>
+        <ContainerPort>8080</ContainerPort>
+        <Protocol>tcp</Protocol>
+      </Port>
+    </Publish>
+  </Networking>
+  <Data>
+    <Volume>
+      <HostDir>/mnt/user/appdata/basalt</HostDir>
+      <ContainerDir>/data</ContainerDir>
+      <Mode>rw</Mode>
+    </Volume>
+    <Volume>
+      <HostDir>/mnt/user/models/basalt</HostDir>
+      <ContainerDir>/models</ContainerDir>
+      <Mode>rw</Mode>
+    </Volume>
+  </Data>
+  <Environment>
+    <Variable>
+      <Value>all</Value>
+      <Name>NVIDIA_VISIBLE_DEVICES</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>compute,utility</Value>
+      <Name>NVIDIA_DRIVER_CAPABILITIES</Name>
+      <Mode/>
+    </Variable>
+  </Environment>
+  <Labels/>
+  <Config Name="WebUI" Target="8080" Default="8080" Mode="tcp" Description="Basalt web UI and API port. The config's server.port must match it." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Appdata" Target="/data" Default="/mnt/user/appdata/basalt" Mode="rw" Description="basalt_config.json, engine log and conversation cache" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/basalt</Config>
+  <Config Name="Models" Target="/models" Default="/mnt/user/models/basalt" Mode="rw" Description="The .basalt model packs" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/models/basalt</Config>
+  <Config Name="GPUs" Target="NVIDIA_VISIBLE_DEVICES" Default="all" Mode="" Description="all, or one GPU UUID from nvidia-smi -L" Type="Variable" Display="always" Required="true" Mask="false">all</Config>
+  <Config Name="Driver capabilities" Target="NVIDIA_DRIVER_CAPABILITIES" Default="compute,utility" Mode="" Description="The driver libraries the engine uses" Type="Variable" Display="advanced" Required="false" Mask="false">compute,utility</Config>
+</Container>
