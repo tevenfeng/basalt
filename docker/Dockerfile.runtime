@@ -1,0 +1,108 @@
+# syntax=docker/dockerfile:1
+#
+# Basalt runtime image, assembled from a tree the CI job has already compiled.
+#
+# The build context is the staged install tree, not the repository:
+#
+#   bin/basalt  bin/basalt-vision
+#   serve/  tools/  data/profiles/
+#   requirements.txt  LICENSE  THIRD_PARTY_LICENSES
+#
+# .github/workflows/build.yml stages exactly that tree, puts this file in it as
+# Dockerfile, and runs `docker build` there. To build by hand, see docker/README.md.
+#
+# Two things keep the image small:
+#
+# - the engine is compiled on the runner by the CI job (the CUDA 13.0 devel
+#   packages), so no compiler, headers or devel base end up in the image;
+# - the base is plain Ubuntu 24.04 plus the two CUDA runtime libraries the
+#   engine loads. nvidia/cuda:*13.0*-runtime is ~1.5 GB compressed, almost all
+#   of it libraries Basalt never opens (cuFFT, cuSPARSE, NPP, NCCL, NVRTC, ...);
+#   cudart is under 1 MB and cuBLAS (which carries libcublasLt, its NEEDED
+#   sibling) is the one big library here.
+#
+# The image path is fixed: /opt/basalt is the directory above bin/, where the
+# engine finds serve/, data/profiles and .venv. The venv is built in its own
+# stage at that same absolute path, because a venv moved from another path
+# keeps a python symlink and a sys.prefix that do not exist here.
+
+ARG UBUNTU_TAG=24.04
+
+# --------------------------------------------------------------- venv
+FROM ubuntu:${UBUNTU_TAG} AS venv
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/basalt
+COPY requirements.txt ./
+
+# pip is not needed at run time; dropping it and its scripts saves the
+# ensurepip copy the venv module installs.
+RUN python3 -m venv .venv \
+    && .venv/bin/pip install --no-cache-dir -r requirements.txt \
+    && sp="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
+    && rm -rf "$sp"/pip "$sp"/pip-* "$sp"/setuptools "$sp"/setuptools-* \
+              "$sp"/pkg_resources "$sp"/wheel "$sp"/wheel-* \
+              .venv/bin/pip .venv/bin/pip3 .venv/bin/pip3.*
+
+# ------------------------------------------------------------- runtime
+FROM ubuntu:${UBUNTU_TAG}
+
+ARG CUDA_SERIES=13-0
+
+# ca-certificates first: the CUDA repository added below is fetched over HTTPS.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# The keyring and its apt list; checksum pinned so the same bytes are read on
+# every build.
+ADD --checksum=sha256:d2a6b11c096396d868758b86dab1823b25e14d70333f1dfa74da5ddaf6a06dba \
+    https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb \
+    /tmp/cuda-keyring.deb
+
+# cudart is what the binaries link, cuBLAS is the dense GEMM library (libcublas
+# NEEDS libcublasLt, shipped in the same package). cuda-toolkit-13-0-config-
+# common comes with them and points /usr/local/cuda at the toolkit directory.
+RUN dpkg -i /tmp/cuda-keyring.deb \
+    && rm /tmp/cuda-keyring.deb \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        python3 \
+        cuda-cudart-${CUDA_SERIES} \
+        libcublas-${CUDA_SERIES} \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf '%s\n' /usr/local/cuda/lib64 > /etc/ld.so.conf.d/cuda.conf \
+    && ldconfig
+
+# What the NVIDIA container runtime mounts the driver through. The official
+# CUDA base images set the same three variables.
+ENV NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    LD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64
+
+WORKDIR /opt/basalt
+
+COPY --from=venv /opt/basalt/.venv /opt/basalt/.venv
+COPY bin/ bin/
+COPY serve/ serve/
+COPY tools/ tools/
+COPY data/ data/
+COPY requirements.txt LICENSE THIRD_PARTY_LICENSES ./
+
+ENV HOME=/data \
+    PYTHONUNBUFFERED=1 \
+    PATH=/opt/basalt/bin:$PATH
+
+LABEL org.opencontainers.image.title="Basalt" \
+      org.opencontainers.image.description="Local inference engine for NVIDIA Blackwell GPUs" \
+      org.opencontainers.image.licenses="MIT"
+
+# Serving reads its config from the /data mount and binds 0.0.0.0 so a mapped
+# port reaches it (loopback is the built-in default). Arguments after the image
+# name follow the entrypoint, e.g. --api-key KEY. The served port is
+# server.port (8080) and the host mapping has to match it.
+EXPOSE 8080
+ENTRYPOINT ["basalt", "serve", "--config", "/data/basalt_config.json", "--host", "0.0.0.0"]
