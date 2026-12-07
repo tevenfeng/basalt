@@ -9,30 +9,17 @@ name: image
 # data: no compiler, no devel base, no CUDA libraries the engine does not load.
 #
 # Image: ghcr.io/<owner>/<repo> (lowercased), see docker/README.md for the tags.
+#
+# A release builds it; ordinary commits do not. `release.created` is the event
+# release.yml uses too: a draft is created with a user token (which starts both
+# workflows), the archives are attached, and release.yml publishes the draft
+# with the workflow's own token. A `release.published` trigger would not run for
+# that publish: events caused by GITHUB_TOKEN do not start workflows.
+# workflow_dispatch rebuilds a commit or a tag by hand.
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-    paths:
-      - "src/**"
-      - "include/**"
-      - "tools/vision/**"
-      - "tools/tokenizer.py"
-      - "tools/model_file.py"
-      - "tools/migrations/**"
-      - "cmake/**"
-      - "serve/**"
-      - "data/profiles/**"
-      - "data/draft-vocab/**"
-      - "requirements.txt"
-      - "CMakeLists.txt"
-      - "docker/**"
-      - ".github/actions/**"
-      - ".github/workflows/build.yml"
-  # A weekly run picks up Ubuntu and CUDA package updates between upstream syncs.
-  schedule:
-    - cron: "41 3 * * 1"
+  release:
+    types: [created]
   workflow_dispatch:
     inputs:
       image_tag:
@@ -45,13 +32,15 @@ permissions:
   packages: write
 
 concurrency:
-  group: image-${{ github.ref }}
+  group: image-${{ github.event.release.tag_name || github.ref }}
   cancel-in-progress: false
 
 env:
   CUDA_VERSION: "13.0.2"   # ci.yml's toolkit input: the Windows build installs it, Linux uses the 13-0 packages
   CUDA_SERIES: "13-0"      # the runtime packages the image installs: cuda-cudart-13-0, libcublas-13-0
   DOCKER_BUILDKIT: "1"     # the Dockerfile uses the dockerfile frontend (ADD --checksum)
+  RELEASE_TAG: ${{ github.event.release.tag_name }}
+  RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
 
 jobs:
   build:
@@ -111,17 +100,17 @@ jobs:
           suffix="-cuda${CUDA_SERIES/-/.}"
           short="${GITHUB_SHA::7}"
           tags=()
-          case "$GITHUB_REF" in
-            refs/tags/*)
-              tag="$GITHUB_REF_NAME"
+          case "$GITHUB_EVENT_NAME" in
+            release)
+              tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
               [[ "${tag,,}" == *cuda* ]] || tag="${tag}${suffix}"
               tags+=("${image}:${tag}")
-              ;;
-            refs/heads/main)
-              if [[ "$GITHUB_EVENT_NAME" == "push" || "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+              # A prerelease stays off latest. A draft release is built here
+              # too (that is when the event fires), so latest moves when the
+              # release is first created rather than when it is published.
+              if [[ "${RELEASE_PRERELEASE:-false}" != "true" ]]; then
                 tags+=("${image}:latest")
               fi
-              tags+=("${image}:sha-${short}${suffix}")
               ;;
             *)
               tags+=("${image}:sha-${short}${suffix}")
