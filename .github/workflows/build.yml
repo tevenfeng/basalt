@@ -26,6 +26,11 @@ on:
         description: "Extra image tag (the -cuda<series> suffix is added unless it is already there)"
         required: false
         type: string
+      latest:
+        description: "Also publish the latest tag"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -94,6 +99,7 @@ jobs:
       - name: Image tags
         env:
           INPUT_TAG: ${{ inputs.image_tag || '' }}
+          INPUT_LATEST: ${{ inputs.latest || false }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
@@ -120,6 +126,9 @@ jobs:
             extra="$INPUT_TAG"
             [[ "${extra,,}" == *cuda* ]] || extra="${extra}${suffix}"
             tags+=("${image}:${extra}")
+          fi
+          if [[ "${INPUT_LATEST:-false}" == "true" ]]; then
+            tags+=("${image}:latest")
           fi
           printf '%s\n' "${tags[@]}" | awk '!seen[$0]++' > "$RUNNER_TEMP/tags.txt"
           echo "BUILD_TAG=$(head -n 1 "$RUNNER_TEMP/tags.txt")" >> "$GITHUB_ENV"
