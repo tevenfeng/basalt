@@ -54,9 +54,9 @@ The size comes from the final base, not from stripping the application:
 `nvidia/cuda:13.0.3-runtime-ubuntu24.04` is 1.54 GiB compressed; nearly all of it is cuFFT,
 cuSPARSE, cuSOLVER, NPP, NCCL, NVRTC and friends, none of which Basalt opens. The engine's
 link line needs `CUDA::cudart` and `CUDA::cublas` only, and `libcublas.so.13` loads
-`libcublasLt.so.13` from the same package. The resulting image is 989 MiB on disk
-(554 MiB compressed) with all nine model families; the workflow prints the exact size on
-every build.
+`libcublasLt.so.13` from the same package. The release image `v0.7.1-cuda13.0` is 1,065 MiB
+on disk (591 MiB compressed) with all nine model families; a build from the later `main`
+tree measured 989 MiB (554 MiB). The workflow prints the exact size on every build.
 
 The image keeps the upstream entrypoint and layout: `/opt/basalt` is the install root,
 `/data` holds `basalt_config.json` (and, since `HOME` points there, the per-model cache), and
