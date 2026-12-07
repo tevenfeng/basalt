@@ -170,6 +170,9 @@ jobs:
             -c 'import numpy, jinja2, regex, yaml, tqdm, PIL, pypdf, psutil'
           docker run --rm --entrypoint /opt/basalt/bin/basalt "$BUILD_TAG" --help > /dev/null
           docker run --rm --entrypoint /opt/basalt/bin/basalt "$BUILD_TAG" serve --help > /dev/null
+          # the engine's install-root data: an expert profile and a draft vocabulary
+          docker run --rm --entrypoint bash "$BUILD_TAG" -c \
+            'test -f /opt/basalt/data/profiles/qwen4exp-40x256.prof && test -f /opt/basalt/data/draft-vocab/inkling2-dflash2.txt'
           size="$(docker image inspect --format '{{.Size}}' "$BUILD_TAG")"
           echo "image size: ${size} bytes"
           docker run --rm --entrypoint du "$BUILD_TAG" -sh /opt/basalt
