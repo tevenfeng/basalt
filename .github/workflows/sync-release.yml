@@ -86,24 +86,25 @@ jobs:
               --force-with-lease="refs/heads/$RELEASE_BRANCH:$before"
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "$RELEASE_BRANCH is now $tag plus the image commits"
-          fi
 
-          # main: upstream main plus the same set of fork commits.
-          git checkout main
-          git fetch --force origin "+refs/heads/main:refs/remotes/origin/main"
-          git reset --hard origin/main
-          if git merge-base --is-ancestor upstream/main main; then
-            echo "main already contains upstream/main"
-          else
-            base=$(git merge-base main upstream/main || true)
-            if [[ -z "$base" ]]; then
-              echo "::error::main shares no ancestor with upstream/main; rebase by hand"
-              exit 1
+            # main follows upstream main, but only when a release brought a new
+            # tag: a schedule between releases must not rewrite main.
+            git checkout main
+            git fetch --force origin "+refs/heads/main:refs/remotes/origin/main"
+            git reset --hard origin/main
+            if git merge-base --is-ancestor upstream/main main; then
+              echo "main already contains upstream/main"
+            else
+              base=$(git merge-base main upstream/main || true)
+              if [[ -z "$base" ]]; then
+                echo "::error::main shares no ancestor with upstream/main; rebase by hand"
+                exit 1
+              fi
+              before=$(git rev-parse origin/main)
+              git rebase --onto upstream/main "$base" main
+              git push origin HEAD:main --force-with-lease="refs/heads/main:$before"
+              echo "main follows upstream/main at $(git rev-parse --short HEAD)"
             fi
-            before=$(git rev-parse origin/main)
-            git rebase --onto upstream/main "$base" main
-            git push origin HEAD:main --force-with-lease="refs/heads/main:$before"
-            echo "main follows upstream/main at $(git rev-parse --short HEAD)"
           fi
 
   image:
