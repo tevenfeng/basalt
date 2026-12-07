@@ -1,21 +1,24 @@
 # Container image
 
 `docker/Dockerfile.runtime` plus `.github/workflows/build.yml` build and publish the
-serving image. Neither file touches the upstream `Dockerfile`, `ci.yml` or `release.yml`,
-so a later rebase onto upstream keeps them as the only fork-local additions.
+serving image. The workflow compiles the engine on the runner, stages the release tree and
+assembles it on a small runtime base; no compiler or CUDA development package enters the
+final image.
 
 The image is `ghcr.io/<owner>/<repo>` (lowercased), tagged:
 
 | Event | Tags |
 | --- | --- |
-| push to `main` | `latest`, `sha-<7>-cuda13.0` |
-| push a `v*` tag | `<tag>-cuda13.0` |
-| weekly schedule | `latest`, `sha-<7>-cuda13.0` |
+| release created | `<tag>-cuda13.0`, and `latest` unless the release is a prerelease |
 | `workflow_dispatch` | `sha-<7>-cuda13.0`, plus the optional `image_tag` |
 
-A tag or `image_tag` that already contains `cuda` is used as written. The GHCR package is
-created on the first push; a package published with `GITHUB_TOKEN` is private by default,
-so set it public in the package settings if the image is pulled without logging in.
+A tag or `image_tag` that already contains `cuda` is used as written. Ordinary commits do
+not build an image; run the workflow by hand for a commit that needs one. A draft release
+builds when it is created, because that is the event a release workflow can receive before
+`release.yml` publishes the draft with `GITHUB_TOKEN` (a publish by that token starts no
+workflow). The GHCR package is created on the first push; a package published with
+`GITHUB_TOKEN` is private by default, so set it public in the package settings if the image
+is pulled without logging in.
 
 ## How it is built, and why it is small
 
@@ -78,10 +81,10 @@ mounts `/mnt/user/appdata/basalt` on `/data` and `/mnt/user/models/basalt` on `/
 
 To install it, copy the XML to `/boot/config/plugins/dockerMan/templates-user/` on the Unraid
 server, then use Docker -> Add Container and pick the `basalt` template. The host needs the
-Unraid NVIDIA driver plugin and an R580 or newer driver. The template pulls
-`ghcr.io/tevenfeng/basalt:latest`; the GHCR package must be public (or the server logged in
-to GHCR) for the pull to work. Put `basalt_config.json` in the appdata folder before starting
-the container; without it the server exits at startup.
+Unraid NVIDIA driver plugin and an R580 or newer driver. The template pulls the image this
+workflow publishes; the GHCR package must be public (or the server logged in to GHCR) for
+the pull to work. Put `basalt_config.json` in the appdata folder before starting the
+container; without it the server exits at startup.
 
 ## Building by hand
 
