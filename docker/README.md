@@ -89,7 +89,7 @@ run it from the repository root after a normal build (`bin/` is at the top of th
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-    -DCMAKE_CUDA_ARCHITECTURES=120
+    -DBASALT_MODELS=all -DCMAKE_CUDA_ARCHITECTURES=120
 cmake --build build -j"$(nproc)" --target basalt basalt-vision
 
 ctx="$(mktemp -d)"
