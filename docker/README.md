@@ -36,7 +36,7 @@ The size comes from the final base, not from stripping the application:
 | Ubuntu 24.04 | ~30 MB compressed | included |
 | CUDA runtime libraries | `cudart` < 1 MB + cuBLAS 392 MB compressed | ~1.5 GB compressed |
 | Compiler, headers, samples | none | none |
-| Application (2 binaries, server, venv, profiles) | ~100 MB compressed | ~150 MB compressed |
+| Application (2 binaries, server, venv, profiles, draft vocabularies) | ~100 MB compressed | ~150 MB compressed |
 
 `nvidia/cuda:13.0.3-runtime-ubuntu24.04` is 1.54 GiB compressed; nearly all of it is cuFFT,
 cuSPARSE, cuSOLVER, NPP, NCCL, NVRTC and friends, none of which Basalt opens. The engine's
@@ -47,7 +47,8 @@ link line needs `CUDA::cudart` and `CUDA::cublas` only, and `libcublas.so.13` lo
 The image keeps the upstream entrypoint and layout: `/opt/basalt` is the install root,
 `/data` holds `basalt_config.json` (and, since `HOME` points there, the per-model cache), and
 `/models` holds the `.basalt` packs. The server still finds `.venv/bin/python` and
-`data/profiles` relative to `bin/basalt`.
+`data/profiles` relative to `bin/basalt`; the engine's default draft vocabulary
+(`data/draft-vocab`) ships beside them.
 
 ## Running it
 
@@ -99,8 +100,9 @@ rm -rf "$ctx/serve/tests"
 find "$ctx/serve" -type d -name __pycache__ -prune -exec rm -rf {} +
 install -m 0644 tools/tokenizer.py tools/model_file.py "$ctx/tools/"
 install -m 0644 tools/migrations/config_v1_to_v2.py "$ctx/tools/migrations/"
-mkdir -p "$ctx/data/profiles"
+mkdir -p "$ctx/data/profiles" "$ctx/data/draft-vocab"
 cp -a data/profiles/. "$ctx/data/profiles/"
+cp -a data/draft-vocab/. "$ctx/data/draft-vocab/"
 install -m 0644 requirements.txt LICENSE THIRD_PARTY_LICENSES "$ctx/"
 cp docker/Dockerfile.runtime "$ctx/Dockerfile"
 docker build -t basalt "$ctx"
