@@ -27,10 +27,10 @@ on:
         required: false
         type: string
       latest:
-        description: "Also publish the latest tag"
+        description: "Also publish the latest tag (true or false)"
         required: false
-        type: boolean
-        default: false
+        type: string
+        default: "false"
 
 permissions:
   contents: read

@@ -10,7 +10,7 @@ The image is `ghcr.io/<owner>/<repo>` (lowercased), tagged:
 | Event | Tags |
 | --- | --- |
 | release created | `<tag>-cuda13.0`, and `latest` unless the release is a prerelease |
-| `workflow_dispatch` | `sha-<7>-cuda13.0`, plus the optional `image_tag` |
+| `workflow_dispatch` | `sha-<7>-cuda13.0`, plus the optional `image_tag` and `latest` |
 
 A tag or `image_tag` that already contains `cuda` is used as written. Ordinary commits do
 not build an image; run the workflow by hand for a commit that needs one. A draft release
