@@ -5,7 +5,7 @@
 # The build context is the staged install tree, not the repository:
 #
 #   bin/basalt  bin/basalt-vision
-#   serve/  tools/  data/profiles/
+#   serve/  tools/  data/profiles/  data/draft-vocab/
 #   requirements.txt  LICENSE  THIRD_PARTY_LICENSES
 #
 # .github/workflows/build.yml stages exactly that tree, puts this file in it as

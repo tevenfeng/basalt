@@ -24,6 +24,7 @@ on:
       - "cmake/**"
       - "serve/**"
       - "data/profiles/**"
+      - "data/draft-vocab/**"
       - "requirements.txt"
       - "CMakeLists.txt"
       - "docker/**"
@@ -48,7 +49,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CUDA_VERSION: "13.0.2"   # the toolkit the engine is compiled with, as in ci.yml and release.yml
+  CUDA_VERSION: "13.0.2"   # ci.yml's toolkit input: the Windows build installs it, Linux uses the 13-0 packages
   CUDA_SERIES: "13-0"      # the runtime packages the image installs: cuda-cudart-13-0, libcublas-13-0
   DOCKER_BUILDKIT: "1"     # the Dockerfile uses the dockerfile frontend (ADD --checksum)
 
@@ -71,6 +72,7 @@ jobs:
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_TESTING=OFF
+          -DBASALT_MODELS=all
           -DCMAKE_CUDA_ARCHITECTURES=120
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
@@ -93,8 +95,9 @@ jobs:
           find "$ctx/serve" -type d -name __pycache__ -prune -exec rm -rf {} +
           install -m 0644 tools/tokenizer.py tools/model_file.py "$ctx/tools/"
           install -m 0644 tools/migrations/config_v1_to_v2.py "$ctx/tools/migrations/"
-          mkdir -p "$ctx/data/profiles"
+          mkdir -p "$ctx/data/profiles" "$ctx/data/draft-vocab"
           cp -a data/profiles/. "$ctx/data/profiles/"
+          cp -a data/draft-vocab/. "$ctx/data/draft-vocab/"
           install -m 0644 requirements.txt LICENSE THIRD_PARTY_LICENSES "$ctx/"
           cp docker/Dockerfile.runtime "$ctx/Dockerfile"
           du -sh "$ctx"
