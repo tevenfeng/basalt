@@ -147,7 +147,7 @@ jobs:
             --build-arg CUDA_SERIES="$CUDA_SERIES" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --label "org.opencontainers.image.version=${GITHUB_REF_NAME}" \
+            --label "org.opencontainers.image.version=${{ inputs.image_tag || github.ref_name }}" \
             "$RUNNER_TEMP/image"
 
       # No GPU on a hosted runner: check the parts that do not need one. The

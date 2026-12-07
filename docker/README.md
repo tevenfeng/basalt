@@ -20,6 +20,16 @@ workflow). The GHCR package is created on the first push; a package published wi
 `GITHUB_TOKEN` is private by default, so set it public in the package settings if the image
 is pulled without logging in.
 
+### Following upstream releases in a fork
+
+GitHub does not deliver another repository's `release` event to a fork, so
+`.github/workflows/sync-release.yml` polls `jesdga95/basalt` once an hour. When the latest
+release is new it rebases `main` onto upstream main, rebases `release-image` onto the release
+tag, pushes both with `--force-with-lease`, and dispatches this workflow on `release-image`
+with the release tag and `latest=true`. The image is built from `release-image`, so it is the
+released tree plus the Docker commits, not upstream main. If the tag's image is already
+published and the branch did not move, the run only checks it.
+
 ## How it is built, and why it is small
 
 The workflow has two halves:
