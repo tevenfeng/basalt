@@ -86,6 +86,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --ref main \
             -f tag="$TAG" \
+            -f source_repo="$UPSTREAM" \
             -f overlay_ref=main \
             -f image_tag="$TAG" \
             -f latest=true

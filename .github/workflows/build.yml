@@ -29,9 +29,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build (empty: the dispatched ref)"
+        description: "Tag or ref to build (empty: the dispatched ref)"
         required: false
         type: string
+      source_repo:
+        description: "Repository that holds the tag (default: this repository)"
+        required: false
+        type: string
+        default: ""
       overlay_ref:
         description: "Ref whose docker/ directory is used (default: main)"
         required: false
@@ -69,8 +74,19 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
           persist-credentials: false
+
+      # The workflow runs from main, but the tree that is compiled is the
+      # source ref, which may be a tag the fork does not hold. It is fetched
+      # from source_repo instead of being pushed into this repository.
+      - name: Check out the source ref
+        env:
+          SOURCE_REPO: ${{ inputs.source_repo || github.repository }}
+          SOURCE_REF: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 "https://github.com/${SOURCE_REPO}.git" "$SOURCE_REF"
+          git checkout --force FETCH_HEAD
 
       # The image only needs the fork's Dockerfile and README; the rest of the
       # tree is the release tag's. Overlaying avoids a branch that carries the
