@@ -1,19 +1,19 @@
 name: sync-release
 
+# Builds the image for the upstream repository's latest release.
+#
 # GitHub delivers a `release` event only to workflows in the repository that
-# owns the release, so this fork cannot subscribe to the upstream release event.
-# It polls the upstream release once an hour instead. When the tag is new it
-# rebases two branches and dispatches the image build:
+# owns the release, so this fork cannot subscribe to jesdga95/basalt's release.
+# It polls that release once an hour and dispatches build.yml on main with the
+# release tag. build.yml checks the tag out and overlays docker/ from main, so
+# no branch in this fork has to carry the upstream tree: a push that changes a
+# file under .github/workflows/ is refused to GITHUB_TOKEN, which is what a
+# release-image branch would do on every upstream release.
 #
-#   main           upstream main, with this fork's commits replayed on top
-#   release-image  the release tag, with this fork's image commits on top
-#
-# The image is built from release-image, so it is the released tree plus the
-# Docker changes, not whatever upstream main happens to contain.
-#
-# A force-with-lease makes the push refuse if the branch moved during the run.
-# If upstream rewrote its history and no common ancestor is left, the job stops
-# instead of guessing; rebase by hand then.
+# main itself is synced only when the optional SYNC_TOKEN secret is present.
+# That push does change workflow files (upstream's), so the token needs the
+# `workflow` scope (classic) or Workflows write (fine-grained). Without it the
+# image still follows every release; main waits for a manual rebase.
 
 on:
   schedule:
@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   actions: write
   packages: read
 
@@ -31,28 +31,21 @@ concurrency:
 
 env:
   UPSTREAM: jesdga95/basalt
-  RELEASE_BRANCH: release-image
+  CUDA_SERIES: "13-0"
 
 jobs:
-  sync:
+  release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.release.outputs.tag }}
-      changed: ${{ steps.release.outputs.changed }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: main
-          fetch-depth: 0
-
-      - name: Sync the release branches
+      - name: Read the upstream release
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          echo "changed=false" >> "$GITHUB_OUTPUT"
           if ! tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name 2>/dev/null); then
             echo "upstream has no published release"
             exit 0
@@ -60,66 +53,19 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "upstream release: $tag"
 
-          git remote add upstream "https://github.com/$UPSTREAM.git" 2>/dev/null || \
-            git remote set-url upstream "https://github.com/$UPSTREAM.git"
-          git fetch --force --no-tags upstream \
-            "+refs/heads/main:refs/remotes/upstream/main" \
-            "+refs/tags/$tag:refs/tags/$tag"
-          git fetch --force origin "+refs/heads/$RELEASE_BRANCH:refs/remotes/origin/$RELEASE_BRANCH"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          # release-image: the latest release tag plus this fork's image commits.
-          git checkout -B "$RELEASE_BRANCH" "origin/$RELEASE_BRANCH"
-          if git merge-base --is-ancestor "refs/tags/$tag" "$RELEASE_BRANCH"; then
-            echo "$RELEASE_BRANCH already contains $tag"
-          else
-            base=$(git merge-base "$RELEASE_BRANCH" "refs/tags/$tag" || true)
-            if [[ -z "$base" ]]; then
-              echo "::error::$RELEASE_BRANCH shares no ancestor with $tag (upstream history changed); rebase by hand"
-              exit 1
-            fi
-            before=$(git rev-parse "origin/$RELEASE_BRANCH")
-            git rebase --onto "refs/tags/$tag" "$base" "$RELEASE_BRANCH"
-            git push origin "HEAD:$RELEASE_BRANCH" \
-              --force-with-lease="refs/heads/$RELEASE_BRANCH:$before"
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "$RELEASE_BRANCH is now $tag plus the image commits"
-
-            # main follows upstream main, but only when a release brought a new
-            # tag: a schedule between releases must not rewrite main.
-            git checkout main
-            git fetch --force origin "+refs/heads/main:refs/remotes/origin/main"
-            git reset --hard origin/main
-            if git merge-base --is-ancestor upstream/main main; then
-              echo "main already contains upstream/main"
-            else
-              base=$(git merge-base main upstream/main || true)
-              if [[ -z "$base" ]]; then
-                echo "::error::main shares no ancestor with upstream/main; rebase by hand"
-                exit 1
-              fi
-              before=$(git rev-parse origin/main)
-              git rebase --onto upstream/main "$base" main
-              git push origin HEAD:main --force-with-lease="refs/heads/main:$before"
-              echo "main follows upstream/main at $(git rev-parse --short HEAD)"
-            fi
-          fi
-
   image:
-    needs: sync
-    if: needs.sync.outputs.tag != ''
+    needs: release
+    if: needs.release.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Is the release image already published?
         id: image
         env:
-          TAG: ${{ needs.sync.outputs.tag }}
+          TAG: ${{ needs.release.outputs.tag }}
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}-cuda13.0"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}-cuda${CUDA_SERIES/-/.}"
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           if docker manifest inspect "$image" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
@@ -130,14 +76,62 @@ jobs:
           fi
 
       - name: Dispatch the image build
-        if: needs.sync.outputs.changed == 'true' || steps.image.outputs.exists != 'true'
+        if: steps.image.outputs.exists != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.sync.outputs.tag }}
+          TAG: ${{ needs.release.outputs.tag }}
         run: |
+          set -euo pipefail
           gh workflow run build.yml \
             --repo "$GITHUB_REPOSITORY" \
-            --ref "$RELEASE_BRANCH" \
+            --ref main \
+            -f tag="$TAG" \
+            -f overlay_ref=main \
             -f image_tag="$TAG" \
             -f latest=true
-          echo "dispatched build.yml on $RELEASE_BRANCH for $TAG"
+          echo "dispatched build.yml on main for $TAG"
+
+  main:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+    steps:
+      - name: SYNC_TOKEN is not set
+        if: env.SYNC_TOKEN == ''
+        run: echo "::notice::SYNC_TOKEN is not set; main is not synced, only the image is built"
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: env.SYNC_TOKEN != ''
+        with:
+          ref: main
+          token: ${{ secrets.SYNC_TOKEN }}
+          fetch-depth: 0
+
+      - name: Rebase main onto upstream/main
+        if: env.SYNC_TOKEN != ''
+        run: |
+          set -euo pipefail
+          git remote add upstream "https://github.com/$UPSTREAM.git" 2>/dev/null || \
+            git remote set-url upstream "https://github.com/$UPSTREAM.git"
+          git fetch --force --no-tags upstream \
+            "+refs/heads/main:refs/remotes/upstream/main"
+          git fetch --force origin "+refs/heads/main:refs/remotes/origin/main"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git merge-base --is-ancestor upstream/main main; then
+            echo "main already contains upstream/main"
+            exit 0
+          fi
+          base=$(git merge-base main upstream/main || true)
+          if [[ -z "$base" ]]; then
+            echo "::error::main shares no ancestor with upstream/main; rebase by hand"
+            exit 1
+          fi
+          before=$(git rev-parse origin/main)
+          git rebase --onto upstream/main "$base" main
+          git push origin HEAD:main --force-with-lease="refs/heads/main:$before"
+          echo "main follows upstream/main at $(git rev-parse --short HEAD)"

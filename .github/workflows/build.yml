@@ -15,13 +15,28 @@ name: image
 # workflows), the archives are attached, and release.yml publishes the draft
 # with the workflow's own token. A `release.published` trigger would not run for
 # that publish: events caused by GITHUB_TOKEN do not start workflows.
-# workflow_dispatch rebuilds a commit or a tag by hand.
+#
+# `workflow_dispatch` can also build a release tag without a branch that holds
+# it: `tag` is the ref to compile and `overlay_ref` supplies docker/ (the fork's
+# Dockerfile), so no push of upstream tree changes is needed. A fork has no
+# `release` event from the upstream repository, and a push that changes any
+# file under .github/workflows/ is refused to GITHUB_TOKEN, so this is how
+# .github/workflows/sync-release.yml builds an upstream release.
 
 on:
   release:
     types: [created]
   workflow_dispatch:
     inputs:
+      tag:
+        description: "Release tag to build (empty: the dispatched ref)"
+        required: false
+        type: string
+      overlay_ref:
+        description: "Ref whose docker/ directory is used (default: main)"
+        required: false
+        type: string
+        default: main
       image_tag:
         description: "Extra image tag (the -cuda<series> suffix is added unless it is already there)"
         required: false
@@ -37,7 +52,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: image-${{ github.event.release.tag_name || github.ref }}
+  group: image-${{ inputs.tag || github.event.release.tag_name || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -54,7 +69,23 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
           persist-credentials: false
+
+      # The image only needs the fork's Dockerfile and README; the rest of the
+      # tree is the release tag's. Overlaying avoids a branch that carries the
+      # upstream tree, which GITHUB_TOKEN cannot push when it changes a workflow.
+      - name: Overlay the fork's image files
+        env:
+          OVERLAY_REF: ${{ inputs.overlay_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$OVERLAY_REF"
+          git checkout FETCH_HEAD -- docker
+
+      - name: Source revision
+        id: source
+        run: echo "sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/toolchain
         with:
@@ -100,11 +131,12 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.image_tag || '' }}
           INPUT_LATEST: ${{ inputs.latest || false }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           suffix="-cuda${CUDA_SERIES/-/.}"
-          short="${GITHUB_SHA::7}"
+          short="${SOURCE_SHA}"
           tags=()
           case "$GITHUB_EVENT_NAME" in
             release)
@@ -147,7 +179,7 @@ jobs:
             --build-arg CUDA_SERIES="$CUDA_SERIES" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --label "org.opencontainers.image.version=${{ inputs.image_tag || github.ref_name }}" \
+            --label "org.opencontainers.image.version=${{ inputs.image_tag || inputs.tag || github.ref_name }}" \
             "$RUNNER_TEMP/image"
 
       # No GPU on a hosted runner: check the parts that do not need one. The

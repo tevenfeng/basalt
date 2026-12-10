@@ -10,7 +10,7 @@ The image is `ghcr.io/<owner>/<repo>` (lowercased), tagged:
 | Event | Tags |
 | --- | --- |
 | release created | `<tag>-cuda13.0`, and `latest` unless the release is a prerelease |
-| `workflow_dispatch` | `sha-<7>-cuda13.0`, plus the optional `image_tag` and `latest` |
+| `workflow_dispatch` | `sha-<7>-cuda13.0`, plus the optional `image_tag` and `latest`; `tag` selects the source ref and `overlay_ref` the `docker/` directory |
 
 A tag or `image_tag` that already contains `cuda` is used as written. Ordinary commits do
 not build an image; run the workflow by hand for a commit that needs one. A draft release
@@ -24,11 +24,16 @@ is pulled without logging in.
 
 GitHub does not deliver another repository's `release` event to a fork, so
 `.github/workflows/sync-release.yml` polls `jesdga95/basalt` once an hour. When the latest
-release is new it rebases `main` onto upstream main, rebases `release-image` onto the release
-tag, pushes both with `--force-with-lease`, and dispatches this workflow on `release-image`
-with the release tag and `latest=true`. The image is built from `release-image`, so it is the
-released tree plus the Docker commits, not upstream main. If the tag's image is already
-published and the branch did not move, the run only checks it.
+release's image is not published it dispatches `build.yml` on `main` with `tag=<release>`,
+`overlay_ref=main`, `image_tag=<release>` and `latest=true`. `build.yml` checks the release
+tag out, overlays `docker/` from `main`, and compiles that tag; no branch in the fork has to
+carry the upstream tree. That avoids the push a `release-image` branch would need, which
+`GITHUB_TOKEN` refuses when the upstream tree changes a file under `.github/workflows/`.
+
+`main` is synced only when the optional `SYNC_TOKEN` secret is present; it must have the
+`workflow` scope (classic) or Workflows write (fine-grained), because the rebase carries
+upstream's workflow files. Without it the image still follows every release; update `main`
+with a local rebase. The image of a tag that is already published is not rebuilt.
 
 ## How it is built, and why it is small
 
