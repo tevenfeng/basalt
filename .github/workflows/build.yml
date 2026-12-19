@@ -114,13 +114,15 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_TESTING=OFF
           -DBASALT_MODELS=all
+          -DBASALT_PYTHON_ENV=OFF
           -DCMAKE_CUDA_ARCHITECTURES=120
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
 
       # basalt and the vision sidecar are the only programs the image serves
-      # with; basalt-bench and basalt-probe are not built.
+      # with; basalt-bench and basalt-device are not built. The server's venv
+      # is made in the image's own venv stage from pyproject.toml and uv.lock.
       - name: Build the serving binaries
         run: cmake --build build -j "$(nproc)" --target basalt basalt-vision
 
@@ -139,7 +141,8 @@ jobs:
           mkdir -p "$ctx/data/profiles" "$ctx/data/draft-vocab"
           cp -a data/profiles/. "$ctx/data/profiles/"
           cp -a data/draft-vocab/. "$ctx/data/draft-vocab/"
-          install -m 0644 requirements.txt LICENSE THIRD_PARTY_LICENSES "$ctx/"
+          install -m 0644 data/flags.toml "$ctx/data/flags.toml"
+          install -m 0644 pyproject.toml uv.lock LICENSE THIRD_PARTY_LICENSES "$ctx/"
           cp docker/Dockerfile.runtime "$ctx/Dockerfile"
           du -sh "$ctx"
 
@@ -216,9 +219,10 @@ jobs:
             -c 'import numpy, jinja2, regex, yaml, tqdm, PIL, pypdf, psutil'
           docker run --rm --entrypoint /opt/basalt/bin/basalt "$BUILD_TAG" --help > /dev/null
           docker run --rm --entrypoint /opt/basalt/bin/basalt "$BUILD_TAG" serve --help > /dev/null
-          # the engine's install-root data: an expert profile and a draft vocabulary
+          # the engine's install-root data: an expert profile, a draft vocabulary,
+          # the flag table, and the lock the server reads with its package check
           docker run --rm --entrypoint bash "$BUILD_TAG" -c \
-            'test -f /opt/basalt/data/profiles/qwen4exp-40x256.prof && test -f /opt/basalt/data/draft-vocab/inkling2-dflash2.txt'
+            'test -f /opt/basalt/data/profiles/qwen4exp-40x256.prof && test -f /opt/basalt/data/draft-vocab/inkling2-dflash2.txt && test -f /opt/basalt/data/flags.toml && test -f /opt/basalt/uv.lock && test -f /opt/basalt/pyproject.toml'
           size="$(docker image inspect --format '{{.Size}}' "$BUILD_TAG")"
           echo "image size: ${size} bytes"
           docker run --rm --entrypoint du "$BUILD_TAG" -sh /opt/basalt

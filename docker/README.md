@@ -42,10 +42,11 @@ The workflow has two halves:
 1. **Compile on the runner.** The engine is built with the same CUDA 13.0 packages and the
    same ccache key as `ci.yml` and `release.yml`, using the release configure flags, so a warm
    cache from a previous CI run is reused. Only `basalt` and `basalt-vision` are built:
-   `basalt-bench` and `basalt-probe` are not shipped. Nothing is compiled inside Docker.
+   `basalt-bench` and `basalt-device` are not shipped. Nothing is compiled inside Docker.
 2. **Assemble the image.** The staged tree is copied onto a plain Ubuntu 24.04 base with the
-   Python runtime and the two CUDA libraries the engine actually loads. The venv is created
-   in a separate stage at `/opt/basalt/.venv`, the path it has in the final image.
+   Python runtime and the CUDA runtime libraries the engine actually loads. The venv is created
+   in a separate stage at `/opt/basalt/.venv`, from `pyproject.toml` and `uv.lock`, the path it
+   has in the final image.
 
 The size comes from the final base, not from stripping the application:
 
@@ -57,17 +58,16 @@ The size comes from the final base, not from stripping the application:
 | Application (2 binaries, server, venv, profiles, draft vocabularies) | ~130 MB compressed | ~150 MB compressed |
 
 `nvidia/cuda:13.0.3-runtime-ubuntu24.04` is 1.54 GiB compressed; nearly all of it is cuFFT,
-cuSPARSE, cuSOLVER, NPP, NCCL, NVRTC and friends, none of which Basalt opens. The engine's
-link line needs `CUDA::cudart` and `CUDA::cublas` only, and `libcublas.so.13` loads
-`libcublasLt.so.13` from the same package. The release image `v0.7.2-cuda13.0` is 998 MiB
-on disk (559 MiB compressed); `v0.7.1-cuda13.0` was 1,065 MiB (591 MiB) and an earlier
-`main` build measured 989 MiB (554 MiB). The workflow prints the exact size on every build.
+cuSPARSE, cuSOLVER, NPP, NCCL, NVRTC and friends, none of which Basalt opens. The engine
+links the CUDA runtime statically and loads only `libcublas.so.13` (which brings
+`libcublasLt.so.13`); the release image `v0.7.2-cuda13.0` was 998 MiB on disk (559 MiB
+compressed). The workflow prints the exact size on every build.
 
 The image keeps the upstream entrypoint and layout: `/opt/basalt` is the install root,
 `/data` holds `basalt_config.json` (and, since `HOME` points there, the per-model cache), and
 `/models` holds the `.basalt` packs. The server still finds `.venv/bin/python` and
-`data/profiles` relative to `bin/basalt`; the engine's default draft vocabulary
-(`data/draft-vocab`) ships beside them.
+`data/profiles`, `data/flags.toml` and the draft vocabularies (`data/draft-vocab`) relative
+to `bin/basalt`.
 
 ## Running it
 
@@ -108,7 +108,7 @@ run it from the repository root after a normal build (`bin/` is at the top of th
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-    -DBASALT_MODELS=all -DCMAKE_CUDA_ARCHITECTURES=120
+    -DBASALT_MODELS=all -DBASALT_PYTHON_ENV=OFF -DCMAKE_CUDA_ARCHITECTURES=120
 cmake --build build -j"$(nproc)" --target basalt basalt-vision
 
 ctx="$(mktemp -d)"
@@ -122,21 +122,22 @@ install -m 0644 tools/migrations/config_v1_to_v2.py "$ctx/tools/migrations/"
 mkdir -p "$ctx/data/profiles" "$ctx/data/draft-vocab"
 cp -a data/profiles/. "$ctx/data/profiles/"
 cp -a data/draft-vocab/. "$ctx/data/draft-vocab/"
-install -m 0644 requirements.txt LICENSE THIRD_PARTY_LICENSES "$ctx/"
+install -m 0644 data/flags.toml "$ctx/data/flags.toml"
+install -m 0644 pyproject.toml uv.lock LICENSE THIRD_PARTY_LICENSES "$ctx/"
 cp docker/Dockerfile.runtime "$ctx/Dockerfile"
 docker build -t basalt "$ctx"
 ```
 
-Building needs no GPU. The base image and the CUDA packages are fetched during the build;
-`requirements.txt` is installed from PyPI in the venv stage.
+Building needs no GPU. The base image, the CUDA packages and uv 0.12.19 are fetched during
+the build; the venv stage runs `uv sync --locked` for `pyproject.toml` and `uv.lock`.
 
 ## What is not in the image
 
 - **FFmpeg.** Video input loads the FFmpeg shared libraries at run time; the image does not
   install them, so video is off. Add `libavformat60 libavcodec60 libavutil58 libswscale7` to
   the final stage (and `video` to `NVIDIA_DRIVER_CAPABILITIES` for NVDEC) if it is needed.
-- **`basalt-bench` and `basalt-probe`.** Benchmarking and probing run from a release archive
-  or a source build, not from this image.
+- **`basalt-bench` and `basalt-device`.** Benchmarking and device probing run from a release
+  archive or a source build, not from this image.
 - **`data/bench` and `docs/`.** The server does not read them.
 
 The image's CUDA libraries are fixed to the `13-0` apt series (`CUDA_SERIES` build arg) and

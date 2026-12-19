@@ -5,8 +5,8 @@
 # The build context is the staged install tree, not the repository:
 #
 #   bin/basalt  bin/basalt-vision
-#   serve/  tools/  data/profiles/  data/draft-vocab/
-#   requirements.txt  LICENSE  THIRD_PARTY_LICENSES
+#   serve/  tools/  data/profiles/  data/draft-vocab/  data/flags.toml
+#   pyproject.toml  uv.lock  LICENSE  THIRD_PARTY_LICENSES
 #
 # .github/workflows/build.yml stages exactly that tree, puts this file in it as
 # Dockerfile, and runs `docker build` there. To build by hand, see docker/README.md.
@@ -32,20 +32,31 @@ ARG UBUNTU_TAG=24.04
 FROM ubuntu:${UBUNTU_TAG} AS venv
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv \
+    && apt-get install -y --no-install-recommends ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /opt/basalt
-COPY requirements.txt ./
+# uv is the one the server's build and doctor expect; the version and digest
+# match cmake/python_env.cmake, so a release archive's lock is installed by the
+# same resolver.
+ADD --checksum=sha256:23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8 \
+    https://github.com/astral-sh/uv/releases/download/0.12.19/uv-x86_64-unknown-linux-gnu.tar.gz \
+    /tmp/uv.tar.gz
+RUN tar -xzf /tmp/uv.tar.gz -C /tmp \
+    && install -m 0755 /tmp/uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv \
+    && rm -rf /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu
 
-# pip is not needed at run time; dropping it and its scripts saves the
-# ensurepip copy the venv module installs.
-RUN python3 -m venv .venv \
-    && .venv/bin/pip install --no-cache-dir -r requirements.txt \
-    && sp="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
-    && rm -rf "$sp"/pip "$sp"/pip-* "$sp"/setuptools "$sp"/setuptools-* \
-              "$sp"/pkg_resources "$sp"/wheel "$sp"/wheel-* \
-              .venv/bin/pip .venv/bin/pip3 .venv/bin/pip3.*
+WORKDIR /opt/basalt
+COPY pyproject.toml uv.lock ./
+
+# The lock installs exactly the runtime dependencies (the test group is not a
+# default group). The system Python is the one the final stage has at the same
+# path, so the venv's interpreter link and sys.prefix remain valid.
+ENV UV_PYTHON=/usr/bin/python3 \
+    UV_PYTHON_PREFERENCE=only-system \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_CACHE_DIR=/tmp/uv-cache
+RUN uv sync --locked --inexact --project /opt/basalt \
+    && rm -rf /tmp/uv-cache
 
 # ------------------------------------------------------------- runtime
 FROM ubuntu:${UBUNTU_TAG}
@@ -90,7 +101,7 @@ COPY bin/ bin/
 COPY serve/ serve/
 COPY tools/ tools/
 COPY data/ data/
-COPY requirements.txt LICENSE THIRD_PARTY_LICENSES ./
+COPY pyproject.toml uv.lock LICENSE THIRD_PARTY_LICENSES ./
 
 ENV HOME=/data \
     PYTHONUNBUFFERED=1 \
